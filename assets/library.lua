@@ -49,11 +49,11 @@ do -- Library
         InitTime = os.clock(),
         IsMobile = IsMobile,
         UI = {
-            Name = "solitude.club",
+            Name = "mellowsense",
             CloseBind = Enum.KeyCode.Insert,
             SectionResizeIncrements = 1,
-            Animations = true, -- set to false to turn every animation below off
-            ResizeSpeed = 20, -- higher = snappier resize easing (UI + section)
+            Animations = true,
+            ResizeSpeed = 20,
             WatermarkRefreshRate = 1,
             MainUI = nil,
             Initialized = false,
@@ -132,8 +132,8 @@ do -- Library
         Theme = {
             Objects = {},
             Default = {
-                Accent = Color3.fromRGB(158, 188, 242),
-                SecondAccent = Color3.fromRGB(158, 188, 242),
+                Accent = Color3.fromRGB(153, 196, 39),
+                SecondAccent = Color3.fromRGB(153, 196, 39),
                 TextColor = Color3.fromRGB(205, 205, 205),
                 Risky = Color3.fromRGB(165, 165, 120),
             }
@@ -7454,7 +7454,7 @@ do -- Library
                 FontFace = Font.new("rbxasset://fonts/families/SourceSansPro.json", Enum.FontWeight.Regular, Enum.FontStyle.Normal),
                 TextColor3 = Color3.fromRGB(208, 208, 208),
                 BorderColor3 = Color3.fromRGB(0, 0, 0),
-                Text = "solitude.club",
+                Text = "mellowsense",
                 Name = "Text",
                 Size = UDim2.new(1, 0, 1, 0),
                 BackgroundTransparency = 1,
@@ -7509,7 +7509,7 @@ do -- Library
             --
             local Builders = {
                 Logo = function(Accent)
-                    return ("<font color='%s'>solitude</font><font color='%s'>.club</font>"):format(NormalColor, Accent)
+                    return ("<font color='%s'>mellow</font><font color='%s'>sense</font>"):format(NormalColor, Accent)
                 end,
                 FPS = function(Accent)
                     return ("<font color='%s'>%d</font> <font color='%s' size='10'>FPS</font>"):format(Accent, Watermark.FPS, NormalColor)
