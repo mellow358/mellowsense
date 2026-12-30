@@ -1,4 +1,4 @@
-if Library and Library.Unload then
+  if Library and Library.Unload then
     Library:Unload()
 end
 --
@@ -620,16 +620,35 @@ do -- Library
     end
     --
     function Library:Resizable(Object, DragFrame, MinResize, MaxResize, Increments, UseIcon, UseParent, Delay)
-        local StartingSize, ObjectSize, Dragging, MouseLocation, PerformanceDragUI, NewMouse, Hovering
+        local StartingSize, Dragging, StartPointer, ActiveInput, NewMouse, Hovering, WasDraggable
         local Target, LastTick -- Target = size we are easing towards
         --
+        local function IsPointer(Input)
+            return Input.UserInputType == Enum.UserInputType.MouseButton1
+                or Input.UserInputType == Enum.UserInputType.Touch
+        end
+        --
+        local function IsTouch()
+            return ActiveInput ~= nil and ActiveInput.UserInputType == Enum.UserInputType.Touch
+        end
+        --
+        -- A finger has no cursor: GetMouseLocation() does not follow it, so the finger's own
+        -- InputObject is read instead (its Position keeps updating while the finger is down).
+        -- Mouse keeps using GetMouseLocation() for both start and current, so deltas stay consistent.
+        local function GetPointer()
+            if IsTouch() then
+                return Vector2.new(ActiveInput.Position.X, ActiveInput.Position.Y)
+            end
+            --
+            return UserInputService:GetMouseLocation()
+        end
+        --
         local function UpdateSize()
-            if not MouseLocation then return end
+            if not StartPointer then return end
             --
             Library.UI.Resizing = true
             --
-            local CurrentMousePosition = UserInputService:GetMouseLocation()
-            local Delta = CurrentMousePosition - MouseLocation
+            local Delta = GetPointer() - StartPointer
             local NewSizeX = StartingSize.X.Offset + Delta.X
             local NewSizeY = StartingSize.Y.Offset + Delta.Y
             local Parent = Object.Parent
@@ -660,14 +679,65 @@ do -- Library
                 end
             end
             --
+            local MinX, MinY = MinResize.X.Offset, MinResize.Y.Offset
+            local MaxX, MaxY = MaxResize.X.Offset, MaxResize.Y.Offset
+            --
+            -- The window must never grow past the screen and its minimum size must fit on small
+            -- phone screens (the default 500x400 minimum is taller than a landscape phone).
+            if not UseParent then
+                local ScreenGui = Library.UI.ScreenGUI
+                local Screen = ScreenGui and ScreenGui.AbsoluteSize
+                --
+                if Screen and Screen.X > 0 and Screen.Y > 0 then
+                    MaxX = math.min(MaxX, Screen.X)
+                    MaxY = math.min(MaxY, Screen.Y)
+                    MinX = math.min(MinX, math.floor(Screen.X * 0.9))
+                    MinY = math.min(MinY, math.floor(Screen.Y * 0.9))
+                end
+            end
+            --
+            MaxX = math.max(MaxX, MinX)
+            MaxY = math.max(MaxY, MinY)
+            --
             if Increments then
-                NewSizeY = math.clamp(math.round(NewSizeY / Increments) * Increments, MinResize.Y.Offset, MaxResize.Y.Offset)
+                NewSizeY = math.clamp(math.round(NewSizeY / Increments) * Increments, MinY, MaxY)
             else
-                NewSizeY = math.clamp(NewSizeY, MinResize.Y.Offset, MaxResize.Y.Offset)
-                NewSizeX = math.clamp(NewSizeX, MinResize.X.Offset, MaxResize.X.Offset)
+                NewSizeY = math.clamp(NewSizeY, MinY, MaxY)
+                NewSizeX = math.clamp(NewSizeX, MinX, MaxX)
             end
             --
             return UseParent and UDim2.new(1, 0, 0, NewSizeY) or UDim2.new(0, NewSizeX, 0, NewSizeY)
+        end
+        --
+        local function EndDrag()
+            if NewMouse then NewMouse:Destroy() NewMouse = nil end
+            --
+            if UseParent then
+                -- use the size we are easing to, so siblings clamp to the final size
+                local ObjectHeight = Target and Target.Y.Offset or Object.AbsoluteSize.Y
+                --
+                for _, Child in Object.Parent:GetChildren() do
+                    if Child:IsA("Frame") and Child ~= Object then
+                        if Library:CheckFrameFirst(Object, Child) then
+                            if Child.AbsoluteSize.Y >= (Object.Parent.AbsoluteSize.Y - ObjectHeight) - 57 then
+                                Child.Size = UDim2.new(Child.Size.X.Scale, Child.Size.X.Offset, 0, math.max(50, (Object.Parent.AbsoluteSize.Y - ObjectHeight) - 57))
+                            end
+                        end
+                    end
+                end
+            end
+            --
+            -- give the window its legacy drag back (Lock button state is untouched: we only
+            -- restore what we turned off ourselves)
+            if WasDraggable then
+                Object.Draggable = true
+                WasDraggable = false
+            end
+            --
+            UserInputService.MouseIconEnabled = true
+            Dragging = false
+            ActiveInput = nil
+            Library.UI.Resizing = false
         end
         --
         Library:Connection(DragFrame.MouseEnter, function()
@@ -682,11 +752,18 @@ do -- Library
         end)
         --
         Library:Connection(DragFrame.InputBegan, function(Input)
-            if Input.UserInputType == Enum.UserInputType.MouseButton1 then
-                Dragging = true
-                MouseLocation = UserInputService:GetMouseLocation()
-                StartingSize = Object.Size
-                Target = nil
+            if not IsPointer(Input) or Dragging then return end
+            --
+            ActiveInput = Input
+            Dragging = true
+            StartPointer = GetPointer()
+            StartingSize = Object.Size
+            Target = nil
+            --
+            -- legacy Draggable would move the window under the finger while it is being resized
+            if Object.Draggable then
+                WasDraggable = true
+                Object.Draggable = false
             end
         end)
         --
@@ -696,7 +773,7 @@ do -- Library
                 return
             end
             --
-            if (Hovering or Dragging) and UseIcon then
+            if (Hovering or Dragging) and UseIcon and not IsTouch() then
                 local MousePosition = UserInputService:GetMouseLocation()
                 --
                 UserInputService.MouseIconEnabled = false
@@ -726,10 +803,14 @@ do -- Library
             if Library.UI.Animations == false then
                 if Dragging then
                     if Delay then task.delay(Delay, function()
-                            Object.Size = UpdateSize()
+                            if not Dragging then return end
+                            --
+                            local NewSize = UpdateSize()
+                            if NewSize then Object.Size = NewSize end
                         end)
                     else
-                        Object.Size = UpdateSize()
+                        local NewSize = UpdateSize()
+                        if NewSize then Object.Size = NewSize end
                     end
                 end
                 --
@@ -777,27 +858,14 @@ do -- Library
         end)
         --
         Library:Connection(UserInputService.InputEnded, function(Input)
-            if Input.UserInputType == Enum.UserInputType.MouseButton1 and Dragging then
-                if NewMouse then NewMouse:Destroy() NewMouse = nil end
-                --
-                if UseParent then
-                    -- use the size we are easing to, so siblings clamp to the final size
-                    local ObjectHeight = Target and Target.Y.Offset or Object.AbsoluteSize.Y
-                    --
-                    for _, Child in Object.Parent:GetChildren() do
-                        if Child:IsA("Frame") and Child ~= Object then
-                            if Library:CheckFrameFirst(Object, Child) then
-                                if Child.AbsoluteSize.Y >= (Object.Parent.AbsoluteSize.Y - ObjectHeight) - 57 then
-                                    Child.Size = UDim2.new(Child.Size.X.Scale, Child.Size.X.Offset, 0, math.max(50, (Object.Parent.AbsoluteSize.Y - ObjectHeight) - 57))
-                                end
-                            end
-                        end
-                    end
-                end
-                --
-                UserInputService.MouseIconEnabled = true
-                Dragging = false
-                Library.UI.Resizing = false
+            if not Dragging or not ActiveInput then return end
+            --
+            local SameFinger = Input == ActiveInput
+            local MouseReleased = Input.UserInputType == Enum.UserInputType.MouseButton1
+                and ActiveInput.UserInputType == Enum.UserInputType.MouseButton1
+            --
+            if SameFinger or MouseReleased then
+                EndDrag()
             end
         end)
     end
@@ -5420,7 +5488,7 @@ do -- Library
             BorderColor3 = Color3.fromRGB(0, 0, 0),
             Name = "Button",
             AnchorPoint = Vector2.new(1, 1),
-            Size = UDim2.new(0, 20, 0, 20),
+            Size = UserInputService.TouchEnabled and UDim2.new(0, 38, 0, 38) or UDim2.new(0, 20, 0, 20),
             BackgroundTransparency = 1,
             Position = UDim2.new(1, 0, 1, 0),
             BorderSizePixel = 0,
@@ -5985,7 +6053,13 @@ do -- Library
                             VerticalPadding = Child.PaddingTop.Offset + Child.PaddingBottom.Offset
                         elseif Child:IsA("Frame") then
                             local IsSmartSection = Child:GetAttribute("SmartFillSection")
-                            if IsSmartSection ~= nil then
+                            if IsSmartSection == nil and Child.Name == "DropdownSection1" and Child.Visible then
+                                -- ImageDropdown header: not a Section, but it takes real space
+                                -- (plus one layout gap) in this column, so Fill sections must
+                                -- leave room for it or they overflow past the bottom of the UI.
+                                SectionCount += 1
+                                FixedHeight += Child.Size.Y.Scale == 0 and Child.Size.Y.Offset or Child.AbsoluteSize.Y
+                            elseif IsSmartSection ~= nil then
                                 SectionCount += 1
                                 if IsSmartSection then
                                     table.insert(FillSections, Child)
@@ -6944,7 +7018,10 @@ do -- Library
                     BorderColor3 = Color3.fromRGB(0, 0, 0),
                     Name = "Button_9",
                     BackgroundTransparency = 1,
-                    Size = UDim2.new(1, 0, 1, 0),
+                    -- starts after the 100px ToggleHolder, so the open/close button never sits
+                    -- under the header toggle (a finger tap used to land on this button first)
+                    Position = UDim2.new(0, 100, 0, 0),
+                    Size = UDim2.new(1, -100, 1, 0),
                     BorderSizePixel = 0,
                     TextTransparency = 1,
                     TextSize = Library.UI.FontSize,
