@@ -2881,9 +2881,20 @@ do -- Library
             Hiding = false,
             TabUI = nil,
             Risky = false,
+            RequiresOne = true,
+            Max = 1,
             Flag = Library.NewFlag(),
             Callback = function() end
         }, Options or {})
+        --
+        -- Max: how many values can be picked at once (falls back to 1). When the limit is
+        -- reached, picking another value drops the oldest pick. Max = 1 keeps the classic
+        -- string value; Max > 1 switches Value / Get() / Callback to an array of strings.
+        local Max = tonumber(Options.Max)
+        Max = (Max and Max >= 1) and math.floor(Max) or 1
+        -- RequiresOne: the last remaining pick can not be deselected (falls back to true).
+        local RequiresOne = Options.RequiresOne ~= false
+        local Multi = Max > 1
         --
         local Dropdown = {
             Open = false,
@@ -2893,7 +2904,10 @@ do -- Library
             Scrollable = false,
             Hiding = false,
             Items = {},
-            Value = Options.Default,
+            Max = Max,
+            RequiresOne = RequiresOne,
+            Initialized = false,
+            Value = Multi and {} or "None",
         }
         --
         Library.Flags[Options.Flag] = Dropdown
@@ -2969,12 +2983,13 @@ do -- Library
             FontFace = Font.new("rbxasset://fonts/families/SourceSansPro.json", Enum.FontWeight.Regular, Enum.FontStyle.Normal),
             TextColor3 = Color3.fromRGB(152, 152, 152),
             BorderColor3 = Color3.fromRGB(0, 0, 0),
-            Text = Options.Default ~= "None" and table.find(Options.Content, Options.Default) and Options.Default or "None",
+            Text = "None",
             Name = "DropdownValue_5",
             BorderSizePixel = 0,
             BackgroundTransparency = 1,
             TextXAlignment = Enum.TextXAlignment.Left,
-            Size = UDim2.new(1, 0, 1, 0),
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Size = UDim2.new(1, -18, 1, 0),
             ZIndex = 3,
             TextSize = Library.UI.FontSize,
             BackgroundColor3 = Color3.fromRGB(255, 255, 255),
@@ -3054,13 +3069,112 @@ do -- Library
         })
         --
         do -- Functions
-            function Dropdown:Set(State)
-                for Index, Value in Dropdown.Items do
-                    if Index == State then
-                        Value:Activate()
-                    else
-                        Value:Deactivate()
+            local Selected = {}
+            --
+            local function ToList(Input)
+                local List = {}
+                --
+                if typeof(Input) == "string" then
+                    List[1] = Input
+                elseif typeof(Input) == "table" then
+                    for _, Entry in Input do
+                        if typeof(Entry) == "string" then
+                            List[#List + 1] = Entry
+                        end
                     end
+                end
+                --
+                return List
+            end
+            --
+            -- keeps only known, unique values and never more than Max of them
+            local function Clean(Input)
+                local Result = {}
+                local Seen = {}
+                --
+                for _, Entry in ToList(Input) do
+                    if #Result >= Max then
+                        break
+                    end
+                    --
+                    if Dropdown.Items[Entry] and not Seen[Entry] then
+                        Seen[Entry] = true
+                        Result[#Result + 1] = Entry
+                    end
+                end
+                --
+                return Result
+            end
+            --
+            -- what RequiresOne falls back to: the Default, otherwise the first value
+            local function Fallback()
+                local Result = Clean(Options.Default)
+                --
+                if #Result == 0 and RequiresOne and Options.Content[1] ~= nil then
+                    Result = Clean(Options.Content[1])
+                end
+                --
+                return Result
+            end
+            --
+            local function Commit()
+                local Last = Selected[#Selected]
+                --
+                Dropdown.Value = Multi and table.clone(Selected) or (Selected[1] or "None")
+                Dropdown.CurrentItem = Last and Dropdown.Items[Last] or nil
+                Library.Flags[Options.Flag] = Dropdown
+                DropdownValue_5.Text = #Selected == 0 and "None" or table.concat(Selected, ", ")
+                --
+                Options.Callback(Dropdown.Value)
+            end
+            --
+            -- swaps the selection for Wanted, returns true when something changed
+            local function Apply(Wanted)
+                local Changed = #Wanted ~= #Selected
+                --
+                if not Changed then
+                    local Old = {}
+                    --
+                    for _, Entry in Selected do
+                        Old[Entry] = true
+                    end
+                    --
+                    for _, Entry in Wanted do
+                        if not Old[Entry] then
+                            Changed = true
+                            break
+                        end
+                    end
+                end
+                --
+                if not Changed then
+                    return false
+                end
+                --
+                for _, Entry in Selected do
+                    Dropdown.Items[Entry]:SetActive(false)
+                end
+                --
+                table.clear(Selected)
+                --
+                for _, Entry in Wanted do
+                    Selected[#Selected + 1] = Entry
+                    Dropdown.Items[Entry]:SetActive(true)
+                end
+                --
+                return true
+            end
+            --
+            -- accepts a string, an array of strings or nil ("None" clears)
+            function Dropdown:Set(State)
+                local Wanted = Clean(State)
+                --
+                if #Wanted == 0 and RequiresOne then
+                    Wanted = Fallback()
+                end
+                --
+                if Apply(Wanted) then
+                    Commit()
                 end
             end
             --
@@ -3136,30 +3250,19 @@ do -- Library
                 Inactive.TextTransparency = 1
                 --
                 do -- Functions
-                    function Item:Activate()
-                        if not Item.Active then
-                            if Dropdown.CurrentItem ~= nil then
-                                Dropdown.CurrentItem:Deactivate()
-                            end
-                            --
-                            Item.Active = true
-                            Dropdown.CurrentItem = Item
-                            Dropdown.Value = Value
-                            Library.Flags[Options.Flag] = Dropdown
-                            Options.Callback(Value)
-                            DropdownValue_5.Text = Value
-                            --
+                    -- visual state only, the selection itself lives in Selected / Apply
+                    function Item:SetActive(State)
+                        if Item.Active == State then return end
+                        --
+                        Item.Active = State
+                        --
+                        if State then
                             Inactive.Text = "<b>" .. Value .. "</b>"
                             Library:TweenObject(Inactive, TweenInfo.new(Library.UI.TweenSpeed, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out), {TextColor3 = Library.Theme.Default.Accent})
                             Library:AddTheme(Inactive, {
                                 TextColor3 = "Accent",
                             })
-                        end
-                    end
-                    --
-                    function Item:Deactivate()
-                        if Item.Active then
-                            Item.Active = false
+                        else
                             Item.Hovering = false
                             Inactive.Text = Value
                             Inactive.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
@@ -3169,14 +3272,53 @@ do -- Library
                             })
                         end
                     end
+                    --
+                    function Item:Activate()
+                        if Item.Active then return end
+                        --
+                        local Wanted = table.clone(Selected)
+                        --
+                        while #Wanted >= Max do
+                            table.remove(Wanted, 1) -- the oldest pick makes room
+                        end
+                        --
+                        table.insert(Wanted, Value)
+                        --
+                        if Apply(Wanted) then
+                            Commit()
+                        end
+                    end
+                    --
+                    function Item:Deactivate()
+                        if not Item.Active then return end
+                        --
+                        local Wanted = table.clone(Selected)
+                        local Position = table.find(Wanted, Value)
+                        --
+                        if Position and not (RequiresOne and #Wanted <= 1) then
+                            table.remove(Wanted, Position)
+                        end
+                        --
+                        if Apply(Wanted) then
+                            Commit()
+                        end
+                    end
                 end
                 --
                 do -- Connections
                     Library:Connection(Button_4.MouseButton1Click, function()
                         if Dropdown.Hiding then return end
                         --
-                        Item:Activate()
-                        Dropdown:Toggle()
+                        if Item.Active then
+                            Item:Deactivate()
+                        else
+                            Item:Activate()
+                        end
+                        --
+                        -- single pick closes the list, multi pick stays open for the next pick
+                        if not Multi then
+                            Dropdown:Toggle()
+                        end
                     end)
                     --
                     Library:Connection(Inactive.MouseEnter, function()
@@ -3197,7 +3339,8 @@ do -- Library
                     end)
                 end
                 --
-                if Value == Options.Default then
+                -- values added after creation still honour the Default while nothing is picked
+                if Dropdown.Initialized and #Selected == 0 and table.find(ToList(Options.Default), Value) then
                     Item:Activate()
                 end
             end
@@ -3326,6 +3469,10 @@ do -- Library
         for _, Value in Options.Content do
             Dropdown:AddValue(Value)
         end
+        --
+        -- Default first; with RequiresOne and no usable Default the first value becomes the pick
+        Dropdown:Set(Options.Default)
+        Dropdown.Initialized = true
         --
         Library:Fade(false, Library:GetObjectsTable(DropdownMainOutline, true), DropdownMainOutline, 0.1)
         --
@@ -6702,6 +6849,7 @@ do -- Library
                     Name = "Weapon Type",
                     Options = {},
                     Default = nil,
+                    RequiresOne = true,
                     Flag = Library:NewFlag(),
                     Callback = function() end
                 }, Options or {})
@@ -6715,6 +6863,39 @@ do -- Library
                     Hiding = false,
                     ContentLength = Library:GetTableLength(Options.Options),
                 }
+                --
+                -- Only one option can be enabled at a time. RequiresOne (falls back to true)
+                -- keeps exactly one enabled: the Default, otherwise the first option by Order.
+                local RequiresOne = Options.RequiresOne ~= false
+                local Rows = {}
+                local Syncing = 0
+                local ActualToggleButton
+                local FirstName, FirstOrder
+                --
+                -- sets a toggle's look without running its callback
+                local function SyncToggle(Toggle, State)
+                    if not Toggle or Toggle:Get() == State then return end
+                    --
+                    Syncing += 1
+                    local Success, Message = pcall(Toggle.Set, Toggle, State)
+                    Syncing -= 1
+                    --
+                    if not Success then
+                        warn(Message)
+                    end
+                end
+                --
+                -- the header toggle always mirrors the selected row
+                local function SyncHeader()
+                    local Item = ImageDropdown.CurrentItem
+                    --
+                    SyncToggle(ActualToggleButton, Item ~= nil and Item.CurrentValue or false)
+                end
+                --
+                local function Emit(Option)
+                    Library.Flags[Options.Flag] = Option
+                    Options.Callback(Option.Name, Option.CurrentValue)
+                end
                 --
                 Tab.DropdownSectionEnabled = true
                 Tab.Sides.Left.Sizes = 70
@@ -6812,7 +6993,8 @@ do -- Library
                     Parent = DropdownImageMain
                 })
                 --
-                local ActualToggleButton = Library:Toggle({
+                Syncing += 1
+                ActualToggleButton = Library:Toggle({
                     Default = false,
                     Name = "Global",
                     SectionName = "ToggleHolder",
@@ -6828,13 +7010,18 @@ do -- Library
                     Hidden = false,
                     Flag = Options.Flag .. "Extra",
                     Callback = function(State)
-                        if ImageDropdown.CurrentItem then
-                            ImageDropdown.CurrentItem:SetValue(State)
-                            Library.Flags[Options.Flag] = ImageDropdown.CurrentItem
-                            Options.Callback(ImageDropdown.CurrentItem.Name, ImageDropdown.CurrentItem.CurrentValue)
+                        if Syncing > 0 then return end
+                        --
+                        local Item = ImageDropdown.CurrentItem
+                        --
+                        if Item then
+                            ImageDropdown:SetEnabled(Item, State)
+                        else
+                            SyncToggle(ActualToggleButton, false)
                         end
                     end,
                 })
+                Syncing -= 1
                 --
                 local UIPadding = Library:CreateObject("UIPadding", {
                     PaddingLeft = UDim.new(0, 18),
@@ -6920,7 +7107,17 @@ do -- Library
                         Active = false,
                         CurrentValue = false,
                         Name = Index,
+                        Toggle = nil,
                     }
+                    --
+                    local OptionOrder = type(Value.Order) == "number" and Value.Order or math.huge
+                    --
+                    if FirstName == nil or OptionOrder < FirstOrder or (OptionOrder == FirstOrder and tostring(Index) < tostring(FirstName)) then
+                        FirstName = Index
+                        FirstOrder = OptionOrder
+                    end
+                    --
+                    Rows[Index] = DropdownOption
                     --
                     local ButtonMain = Library:CreateObject("Frame", {
                         Name = "DropdownMain",
@@ -6951,22 +7148,51 @@ do -- Library
                     --
                     ButtonMain.BackgroundTransparency = 1
                     --
-                    local ToggleButton = Library:Toggle({
+                    -- The toggle used to be an 8px tall strip, far too thin for a finger, so taps
+                    -- landed on the row button instead. The holder gives it the whole row height
+                    -- (minus the icon) as its hit area, same pattern as the header toggle.
+                    local OptionToggleHolder = Library:CreateObject("Frame", {
+                        Name = "OptionToggleHolder",
+                        BackgroundTransparency = 1,
+                        Size = UDim2.new(1, -55, 1, 0),
+                        BorderColor3 = Color3.fromRGB(0, 0, 0),
+                        ZIndex = 51,
+                        BorderSizePixel = 0,
+                        BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+                        Parent = ButtonMain
+                    })
+                    --
+                    local OptionToggleHolderPadding = Library:CreateObject("UIPadding", {
+                        PaddingLeft = UDim.new(0, 15),
+                        Parent = OptionToggleHolder
+                    })
+                    --
+                    local ToggleButton
+                    --
+                    Syncing += 1
+                    ToggleButton = Library:Toggle({
                         Default = false,
                         Name = Index,
                         SectionName = "ImageDropdown",
-                        Parent = ButtonMain,
+                        Parent = OptionToggleHolder,
                         Risky = false,
                         MainUI = Outline,
-                        ZIndex = 50,
+                        ZIndex = 51,
                         TabUI = SideBarMain,
                         AnchorPoint = Vector2.new(0, 0.5),
-                        Position = UDim2.new(0, 15, 0.5, 0),
+                        Size = UDim2.new(1, 0, 1, 0),
+                        Position = UDim2.new(0, 0, 0.5, 0),
+                        UseToggleOutline = true,
                         Hidden = false,
                         Callback = function(State)
-
+                            if Syncing > 0 then return end
+                            --
+                            ImageDropdown:SetEnabled(DropdownOption, State)
                         end,
                     })
+                    Syncing -= 1
+                    --
+                    DropdownOption.Toggle = ToggleButton
                     --
                     local IconButton = Library:CreateObject("ImageLabel", {
                         BorderColor3 = Color3.fromRGB(0, 0, 0),
@@ -6996,6 +7222,8 @@ do -- Library
                                 Icon.Image = Value.Icon
                                 ActualToggleButton:SetName(Index)
                             end
+                            --
+                            SyncHeader()
                         end
                         --
                         function DropdownOption:Deactivate()
@@ -7009,9 +7237,8 @@ do -- Library
                             end
                         end
                         --
-                        function DropdownOption:SetValue(Value)
-                            ToggleButton:Set(Value)
-                            DropdownOption.CurrentValue = Value
+                        function DropdownOption:SetValue(State)
+                            return ImageDropdown:SetEnabled(DropdownOption, State)
                         end
                         --
                         function DropdownOption:Get()
@@ -7033,14 +7260,10 @@ do -- Library
                             IconButton.ImageColor3 = Color3.fromRGB(124, 124, 124)
                         end)
                         --
+                        -- icon area: only selects the row, the toggle area enables it
                         Library:Connection(Button_925.MouseButton1Click, function()
                             DropdownOption:Activate()
-                            ActualToggleButton:Set(DropdownOption.CurrentValue)
                         end)
-                    end
-                    --
-                    if Options.Default == Index then
-                        DropdownOption:Activate()
                     end
                     --
                     Library:Fade(false, Library:GetObjectsTable(DropdownMainOutline, true), DropdownMainOutline, 0.1)
@@ -7080,6 +7303,67 @@ do -- Library
                     function ImageDropdown:Update()
                         DropdownMainOutline.Size = UDim2.new(0, DropdownImageOutline.AbsoluteSize.X, 0, DropdownMainOutline.AbsoluteSize.Y)
                         DropdownMainOutline.Position = UDim2.new(0, DropdownImageOutline.AbsolutePosition.X, 0, ((DropdownImageOutline.AbsolutePosition.Y + DropdownImageOutline.AbsoluteSize.Y) + GuiService:GetGuiInset().Y + 2))
+                    end
+                    --
+                    -- Enables or disables one option. Enabling one disables whichever other option was
+                    -- on (the callback fires for it first). Returns true when the state changed.
+                    function ImageDropdown:SetEnabled(Option, State, Silent)
+                        State = State == true
+                        --
+                        if Option.CurrentValue == State then
+                            SyncToggle(Option.Toggle, State)
+                            SyncHeader()
+                            --
+                            return false
+                        end
+                        --
+                        if not State and RequiresOne then
+                            -- the only enabled option stays on, put the toggles back
+                            SyncToggle(Option.Toggle, true)
+                            SyncHeader()
+                            --
+                            return false
+                        end
+                        --
+                        if State then
+                            for _, Other in Rows do
+                                if Other ~= Option and Other.CurrentValue then
+                                    Other.CurrentValue = false
+                                    SyncToggle(Other.Toggle, false)
+                                    --
+                                    if not Silent then
+                                        Emit(Other)
+                                    end
+                                end
+                            end
+                        end
+                        --
+                        Option.CurrentValue = State
+                        SyncToggle(Option.Toggle, State)
+                        Option:Activate()
+                        SyncHeader()
+                        --
+                        if not Silent then
+                            Emit(Option)
+                        end
+                        --
+                        return true
+                    end
+                end
+                --
+                do -- Default
+                    local Initial = typeof(Options.Default) == "string" and Rows[Options.Default] or nil
+                    --
+                    if not Initial and RequiresOne then
+                        Initial = Rows[FirstName]
+                    end
+                    --
+                    if Initial then
+                        if RequiresOne then
+                            ImageDropdown:SetEnabled(Initial, true)
+                        else
+                            Initial:Activate()
+                        end
                     end
                 end
                 --
@@ -7131,6 +7415,8 @@ do -- Library
                     Content = {},
                     Hiding = false,
                     Risky = false,
+                    RequiresOne = true,
+                    Max = 1,
                     Flag = Library.NewFlag(),
                     Callback = function() end
                 }, Options or {})
@@ -7143,6 +7429,8 @@ do -- Library
                     TabUI = SideBarMain,
                     Hiding = Options.Hiding,
                     Risky = Options.Risky,
+                    RequiresOne = Options.RequiresOne,
+                    Max = Options.Max,
                     Flag = Options.Flag,
                     Callback = Options.Callback,
                     Parent = self.Elements.ContentHolder
