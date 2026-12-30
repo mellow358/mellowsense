@@ -3106,15 +3106,9 @@ do -- Library
                 return Result
             end
             --
-            -- what RequiresOne falls back to: the Default, otherwise the first value
+            -- what RequiresOne falls back to when a Set would leave nothing picked: the Default
             local function Fallback()
-                local Result = Clean(Options.Default)
-                --
-                if #Result == 0 and RequiresOne and Options.Content[1] ~= nil then
-                    Result = Clean(Options.Content[1])
-                end
-                --
-                return Result
+                return Clean(Options.Default)
             end
             --
             local function Commit()
@@ -3171,6 +3165,10 @@ do -- Library
                 --
                 if #Wanted == 0 and RequiresOne then
                     Wanted = Fallback()
+                    --
+                    if #Wanted == 0 then
+                        Wanted = table.clone(Selected) -- no Default to fall back to: keep the current pick
+                    end
                 end
                 --
                 if Apply(Wanted) then
@@ -3470,7 +3468,7 @@ do -- Library
             Dropdown:AddValue(Value)
         end
         --
-        -- Default first; with RequiresOne and no usable Default the first value becomes the pick
+        -- only a valid Default is picked, nothing is auto-picked
         Dropdown:Set(Options.Default)
         Dropdown.Initialized = true
         --
@@ -6864,13 +6862,13 @@ do -- Library
                     ContentLength = Library:GetTableLength(Options.Options),
                 }
                 --
-                -- Only one option can be enabled at a time. RequiresOne (falls back to true)
-                -- keeps exactly one enabled: the Default, otherwise the first option by Order.
+                -- Only one option can be enabled at a time. RequiresOne (falls back to true) means
+                -- the enabled option can not be switched off; nothing is auto-picked, so one has
+                -- to come from Default or from the user picking it.
                 local RequiresOne = Options.RequiresOne ~= false
                 local Rows = {}
                 local Syncing = 0
                 local ActualToggleButton
-                local FirstName, FirstOrder
                 --
                 -- sets a toggle's look without running its callback
                 local function SyncToggle(Toggle, State)
@@ -7110,13 +7108,6 @@ do -- Library
                         Toggle = nil,
                     }
                     --
-                    local OptionOrder = type(Value.Order) == "number" and Value.Order or math.huge
-                    --
-                    if FirstName == nil or OptionOrder < FirstOrder or (OptionOrder == FirstOrder and tostring(Index) < tostring(FirstName)) then
-                        FirstName = Index
-                        FirstOrder = OptionOrder
-                    end
-                    --
                     Rows[Index] = DropdownOption
                     --
                     local ButtonMain = Library:CreateObject("Frame", {
@@ -7353,10 +7344,6 @@ do -- Library
                 --
                 do -- Default
                     local Initial = typeof(Options.Default) == "string" and Rows[Options.Default] or nil
-                    --
-                    if not Initial and RequiresOne then
-                        Initial = Rows[FirstName]
-                    end
                     --
                     if Initial then
                         if RequiresOne then
