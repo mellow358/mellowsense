@@ -3586,7 +3586,14 @@ do -- Library
                 Value = math.clamp(Step * math.round(NumericValue / Step), Options.Min, Options.Max)
             end
             
-            local ValueText = Options.Disable[1] and ((Value <= Options.Disable[2] or Value >= Options.Disable[3]) and Options.Disable[1]) or tostring(GetValue(Value)) .. Options.Ending
+            local ValueText
+            if Options.MinText and Value <= Options.Min then
+                ValueText = Options.MinText
+            elseif Options.MaxText and Value >= Options.Max then
+                ValueText = Options.MaxText
+            else
+                ValueText = Options.Disable[1] and ((Value <= Options.Disable[2] or Value >= Options.Disable[3]) and Options.Disable[1]) or tostring(GetValue(Value)) .. Options.Ending
+            end
             --
             SliderValue.Text = "<b>" .. ValueText .. "</b>"
             --
@@ -7225,6 +7232,8 @@ do -- Library
                     Parent = self.Elements.ContentHolder,
                     Risky = Options.Risky,
                     Disable = Options.Disable,
+                    MinText = Options.MinText,
+                    MaxText = Options.MaxText,
                     OverrideLimit = Options.OverrideLimit, -- pass the parameter
                     Flag = Options.Flag,
                     UseIcons = Options.UseIcons,
