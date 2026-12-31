@@ -4623,13 +4623,28 @@ do -- Library
         Options = Library:Validate({
             Size = 100,
             Hidden = false,
+            Default = {},
+            RequiresOne = true,
+            Max = 1,
             Flag = Library.NewFlag(),
             Callback = function() end
         }, Options or {})
         --
+        -- Max: how many values can be picked at once (falls back to 1). When the limit is
+        -- reached, picking another value drops the oldest pick. Max = 1 keeps the classic
+        -- single value; Max > 1 switches Value / Get() / Callback to an array of strings.
+        local Max = tonumber(Options.Max)
+        Max = (Max and Max >= 1) and math.floor(Max) or 1
+        -- RequiresOne: the last remaining pick can not be deselected (falls back to true).
+        local RequiresOne = Options.RequiresOne ~= false
+        local Multi = Max > 1
+        --
         local List = {
-            CurrentValue = nil,
-            CurrentValueName = nil,
+            CurrentValue = nil, -- ListValue of the most recent pick
+            CurrentValueName = nil, -- name of the most recent pick
+            Value = Multi and {} or nil, -- Max = 1: string or nil, Max > 1: array of strings
+            Max = Max,
+            RequiresOne = RequiresOne,
             Values = {}, -- [Value] = ListValue, filled by AddValue (used by SetColor / SetIconColor)
         }
         --
@@ -4737,8 +4752,122 @@ do -- Library
         end})
         --
         do -- Functions
+            local Selected = {}
+            local DefaultOpen = true -- Default is only applied until the first manual pick / Set
+            --
+            local function ToList(Input)
+                local Result = {}
+                --
+                if typeof(Input) == "string" then
+                    Result[1] = Input
+                elseif typeof(Input) == "table" then
+                    for _, Entry in Input do
+                        if typeof(Entry) == "string" then
+                            Result[#Result + 1] = Entry
+                        end
+                    end
+                end
+                --
+                return Result
+            end
+            --
+            -- keeps only known, unique values and never more than Max of them
+            local function Clean(Input)
+                local Result = {}
+                local Seen = {}
+                --
+                for _, Entry in ToList(Input) do
+                    if #Result >= Max then
+                        break
+                    end
+                    --
+                    if List.Values[Entry] and not Seen[Entry] then
+                        Seen[Entry] = true
+                        Result[#Result + 1] = Entry
+                    end
+                end
+                --
+                return Result
+            end
+            --
+            -- what RequiresOne falls back to when nothing would be left picked: the Default
+            local function Fallback()
+                return Clean(Options.Default)
+            end
+            --
+            local function Commit()
+                local Last = Selected[#Selected]
+                --
+                List.Value = Multi and table.clone(Selected) or Selected[1]
+                List.CurrentValue = Last and List.Values[Last] or nil
+                List.CurrentValueName = Last
+                Library.Flags[Options.Flag] = List
+                --
+                Options.Callback(List.Value)
+            end
+            --
+            -- swaps the selection for Wanted, returns true when something changed
+            local function Apply(Wanted)
+                local Changed = #Wanted ~= #Selected
+                --
+                if not Changed then
+                    local Old = {}
+                    --
+                    for _, Entry in Selected do
+                        Old[Entry] = true
+                    end
+                    --
+                    for _, Entry in Wanted do
+                        if not Old[Entry] then
+                            Changed = true
+                            break
+                        end
+                    end
+                end
+                --
+                if not Changed then
+                    return false
+                end
+                --
+                for _, Entry in Selected do
+                    local Item = List.Values[Entry]
+                    --
+                    if Item then
+                        Item:SetActive(false)
+                    end
+                end
+                --
+                table.clear(Selected)
+                --
+                for _, Entry in Wanted do
+                    Selected[#Selected + 1] = Entry
+                    List.Values[Entry]:SetActive(true)
+                end
+                --
+                return true
+            end
+            --
+            -- accepts a string, an array of strings or nil (nil clears)
+            function List:Set(State)
+                DefaultOpen = false
+                --
+                local Wanted = Clean(State)
+                --
+                if #Wanted == 0 and RequiresOne then
+                    Wanted = Fallback()
+                    --
+                    if #Wanted == 0 then
+                        Wanted = table.clone(Selected) -- no Default to fall back to: keep the current pick
+                    end
+                end
+                --
+                if Apply(Wanted) then
+                    Commit()
+                end
+            end
+            --
             function List:Get()
-                return List.CurrentValueName
+                return List.Value
             end
             --
             function List:SetVisible(Bool)
@@ -4838,12 +4967,25 @@ do -- Library
                 ListValue.Icon = IconImage -- not FindFirstChild: CreateObject renames objects without a digit in the name
                 List.Values[Value] = ListValue
                 --
-                ValueName_1.Text = Library:ClampString(Value, ValueName_1.AbsoluteSize.X - 25)
+                -- The label text is always rebuilt from Clamped + the current state (selected / hovered),
+                -- never restored from a text saved earlier. That saved text is what used to leave an
+                -- entry bold after it was unselected while the mouse was still over it.
+                local Clamped = Value
+                --
+                local function Render()
+                    local Bold = ListValue.Active or ListValue.Hovering
+                    --
+                    ValueName_1.Text = Bold and ("<b>" .. Clamped .. "</b>") or Clamped
+                end
+                --
+                Clamped = Library:ClampString(Value, ValueName_1.AbsoluteSize.X - 25)
                 --
                 local UIPadding_13 = Library:CreateObject("UIPadding", {
                     PaddingLeft = UDim.new(0, (Icon and 25 or 10)),
                     Parent = ValueName_1
                 })
+                --
+                Render()
                 --
                 do -- Functions
                     -- Applies ListValue.Color to the name. The selected entry keeps the accent colour, and
@@ -4863,81 +5005,97 @@ do -- Library
                         end
                     end
                     --
-                    function ListValue:Activate()
-                        if not ListValue.Active then
-                            if List.CurrentValue then
-                                List.CurrentValue:Deactivate()
-                            end
-                            --
-                            ListValue.Active = true
-                            --
+                    -- visual state only, the selection itself lives in Selected / Apply
+                    function ListValue:SetActive(State)
+                        if ListValue.Active == State then return end
+                        --
+                        ListValue.Active = State
+                        --
+                        if State then
                             ValueName_1.TextColor3 = Library.Theme.Default.Accent
-                            ValueName_1.Text = "<b>" .. Value .. "</b>"
                             --
                             Library:AddTheme(ValueName_1, {
                                 TextColor3 = "Accent",
                             })
-                            --
-                            List.CurrentValue = ListValue
-                            List.CurrentValueName = Value
-                            Library.Flags[Options.Flag] = List
-                            Options.Callback(Value)
                         else
-                            -- Unselect if clicked again
-                            ListValue:Deactivate()
+                            ListValue.Hovering = false
+                            ListValue:ApplyColor() -- custom colour or the normal text colour
+                        end
+                        --
+                        Render()
+                    end
+                    --
+                    function ListValue:Activate()
+                        if ListValue.Active or List.Values[Value] ~= ListValue then return end
+                        --
+                        local Wanted = table.clone(Selected)
+                        --
+                        while #Wanted >= Max do
+                            table.remove(Wanted, 1) -- the oldest pick makes room
+                        end
+                        --
+                        table.insert(Wanted, Value)
+                        --
+                        if Apply(Wanted) then
+                            Commit()
                         end
                     end
                     --
                     function ListValue:Deactivate()
-                        if ListValue.Active then
-                            ListValue.Active = false
-                            ListValue.Hovering = false
-                            ValueName_1.TextColor3 = Library.Theme.Default.TextColor
-                            ValueName_1.Text = Library:ClampString(Value, ValueName_1.AbsoluteSize.X - 25)
-                            --
-                            Library:AddTheme(ValueName_1, {
-                                TextColor3 = "TextColor",
-                            })
-                            --
-                            ListValue:ApplyColor()
-                            
-                            -- Clear current selection safely
-                            List.CurrentValue = nil
-                            List.CurrentValueName = nil
-                            Library.Flags[Options.Flag] = List
-                            Options.Callback(nil)
+                        if not ListValue.Active then return end
+                        --
+                        local Wanted = table.clone(Selected)
+                        local Position = table.find(Wanted, Value)
+                        --
+                        if Position and not (RequiresOne and #Wanted <= 1) then
+                            table.remove(Wanted, Position)
+                        end
+                        --
+                        if Apply(Wanted) then
+                            Commit()
                         end
                     end
                 end
                 --
                 do -- Connections
-                    local OldText = ValueName_1.Text
-                    --
                     Library:Connection(PreviewList:GetPropertyChangedSignal("AbsoluteSize"), function()
-                        ValueName_1.Text = Library:ClampString(Value, ValueName_1.AbsoluteSize.X - 25)
+                        Clamped = Library:ClampString(Value, ValueName_1.AbsoluteSize.X - 25)
+                        Render()
                     end)
                     --
                     Library:Connection(InactiveValue.MouseEnter, function()
                         if Library.UI.Faded then return end
+                        --
                         InactiveValue.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
-                        OldText = ValueName_1.Text
-                        if not ListValue.Active then
-                            ValueName_1.Text = "<b>" .. OldText .. "</b>"
-                        end
+                        ListValue.Hovering = true
+                        Render()
                     end)
                     --
                     Library:Connection(InactiveValue.MouseLeave, function()
+                        ListValue.Hovering = false
+                        Render()
+                        --
                         if Library.UI.Faded then return end
+                        --
                         InactiveValue.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
-                        if not ListValue.Active then
-                            ValueName_1.Text = OldText
-                        end
                     end)
                     --
                     Library:Connection(Button_912.MouseButton1Click, function()
                         if Library.UI.Faded then return end
-                        ListValue:Activate()
+                        --
+                        DefaultOpen = false
+                        --
+                        if ListValue.Active then
+                            ListValue:Deactivate()
+                        else
+                            ListValue:Activate()
+                        end
                     end)
+                end
+                --
+                -- values are added after creation, so the Default is picked as its values show up
+                if List.Values[Value] == ListValue and DefaultOpen and #Selected < Max and table.find(ToList(Options.Default), Value) then
+                    ListValue:Activate()
                 end
             end
             --
@@ -4967,18 +5125,26 @@ do -- Library
             end
             --
             function List:RemoveValue(Value)
+                local Position = table.find(Selected, Value)
+                --
+                if Position then
+                    table.remove(Selected, Position)
+                end
+                --
                 List.Values[Value] = nil
                 --
                 for _, Object in ListScrolling:GetChildren() do
                     if Object.Name == Value .. "1" then
-                        if List.CurrentValueName == Value then
-                            List.CurrentValue = nil
-                            List.CurrentValueName = nil
-                            Library.Flags[Options.Flag] = List
-                            Options.Callback(nil)
-                        end
                         Object:Destroy()
                     end
+                end
+                --
+                if Position then
+                    if #Selected == 0 and RequiresOne then
+                        Apply(Fallback()) -- the Default (if it still exists) takes over
+                    end
+                    --
+                    Commit()
                 end
             end
             --
@@ -7691,6 +7857,9 @@ do -- Library
                 Options = Library:Validate({
                     Size = 100,
                     Hidden = false,
+                    Default = {},
+                    RequiresOne = true,
+                    Max = 1,
                     Flag = Library.NewFlag(),
                     Callback = function() end
                 }, Options or {})
@@ -7698,6 +7867,9 @@ do -- Library
                 local TextBox = Library:List({
                     Size = Options.Size,
                     Hidden = Options.Hidden,
+                    Default = Options.Default,
+                    RequiresOne = Options.RequiresOne,
+                    Max = Options.Max,
                     Parent = self.Elements.ContentHolder,
                     Flag = Options.Flag,
                     Callback = Options.Callback
