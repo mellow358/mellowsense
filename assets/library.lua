@@ -4758,7 +4758,7 @@ do -- Library
                 end)
             end
             --
-            function List:AddValue(Value, Icon)
+            function List:AddValue(Value, Icon, Order)
                 if ListScrolling:FindFirstChild(Value .. "1") then return end
                 --
                 local ListValue = {
@@ -4770,6 +4770,7 @@ do -- Library
                 local InactiveValue = Library:CreateObject("Frame", {
                     Name = Value .. "1",
                     Size = UDim2.new(1, 0, 0, 20),
+                    LayoutOrder = Order or 0,
                     BorderColor3 = Color3.fromRGB(0, 0, 0),
                     ZIndex = 5,
                     BorderSizePixel = 0,
@@ -4809,10 +4810,12 @@ do -- Library
                     Parent = InactiveValue
                 })
                 --
+                local IconImage = nil
+                --
                 if Icon then
                     local Color = Icon.Color or Color3.fromRGB(255, 255, 255)
                     --
-                    local IconImage = Library:CreateObject("ImageLabel", {
+                    IconImage = Library:CreateObject("ImageLabel", {
                         BorderColor3 = Color3.fromRGB(0, 0, 0),
                         Image = Icon.Image,
                         AnchorPoint = Vector2.new(0, 0.5),
@@ -4828,12 +4831,14 @@ do -- Library
                     })
                 end
                 --
-                ValueName_1.Text = Library:ClampString(Value, ValueName_1.AbsoluteSize.X - 25)
-                --
+                -- registered before ClampString (it yields), so SetColor / SetOrder work as soon as AddValue
+                -- starts and a RemoveValue during the yield is not undone
                 ListValue.Frame = InactiveValue
                 ListValue.Label = ValueName_1
-                ListValue.Icon = InactiveValue:FindFirstChild("BackImage")
+                ListValue.Icon = IconImage -- not FindFirstChild: CreateObject renames objects without a digit in the name
                 List.Values[Value] = ListValue
+                --
+                ValueName_1.Text = Library:ClampString(Value, ValueName_1.AbsoluteSize.X - 25)
                 --
                 local UIPadding_13 = Library:CreateObject("UIPadding", {
                     PaddingLeft = UDim.new(0, (Icon and 25 or 10)),
@@ -4951,6 +4956,14 @@ do -- Library
                 if not Item or not Item.Icon then return end
                 --
                 Item.Icon.ImageColor3 = Color or Color3.fromRGB(255, 255, 255)
+            end
+            --
+            -- Sets where an entry sits in the list (lower is higher up); entries with the same order keep insertion order.
+            function List:SetOrder(Value, Order)
+                local Item = List.Values[Value]
+                if not Item then return end
+                --
+                Item.Frame.LayoutOrder = Order
             end
             --
             function List:RemoveValue(Value)
