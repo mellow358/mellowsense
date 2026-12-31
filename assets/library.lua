@@ -4630,6 +4630,7 @@ do -- Library
         local List = {
             CurrentValue = nil,
             CurrentValueName = nil,
+            Values = {}, -- [Value] = ListValue, filled by AddValue (used by SetColor / SetIconColor)
         }
         --
         Library.Flags[Options.Flag] = List
@@ -4763,6 +4764,7 @@ do -- Library
                 local ListValue = {
                     Active = false,
                     Hovering = false,
+                    Color = nil, -- custom name colour set through List:SetColor
                 }
                 --
                 local InactiveValue = Library:CreateObject("Frame", {
@@ -4828,12 +4830,34 @@ do -- Library
                 --
                 ValueName_1.Text = Library:ClampString(Value, ValueName_1.AbsoluteSize.X - 25)
                 --
+                ListValue.Frame = InactiveValue
+                ListValue.Label = ValueName_1
+                ListValue.Icon = InactiveValue:FindFirstChild("BackImage")
+                List.Values[Value] = ListValue
+                --
                 local UIPadding_13 = Library:CreateObject("UIPadding", {
                     PaddingLeft = UDim.new(0, (Icon and 25 or 10)),
                     Parent = ValueName_1
                 })
                 --
                 do -- Functions
+                    -- Applies ListValue.Color to the name. The selected entry keeps the accent colour, and
+                    -- Deactivate calls this again, so the custom colour comes back once it is deselected.
+                    function ListValue:ApplyColor()
+                        if ListValue.Active then return end
+                        --
+                        if ListValue.Color then
+                            Library.Theme.Objects[ValueName_1] = nil -- stop theme updates from overwriting it
+                            ValueName_1.TextColor3 = ListValue.Color
+                        else
+                            ValueName_1.TextColor3 = Library.Theme.Default.TextColor
+                            --
+                            Library:AddTheme(ValueName_1, {
+                                TextColor3 = "TextColor",
+                            })
+                        end
+                    end
+                    --
                     function ListValue:Activate()
                         if not ListValue.Active then
                             if List.CurrentValue then
@@ -4869,6 +4893,8 @@ do -- Library
                             Library:AddTheme(ValueName_1, {
                                 TextColor3 = "TextColor",
                             })
+                            --
+                            ListValue:ApplyColor()
                             
                             -- Clear current selection safely
                             List.CurrentValue = nil
@@ -4910,7 +4936,26 @@ do -- Library
                 end
             end
             --
+            -- Colours the name of an entry. Pass nil as the colour to go back to the normal text colour.
+            function List:SetColor(Value, Color)
+                local Item = List.Values[Value]
+                if not Item then return end
+                --
+                Item.Color = Color
+                Item:ApplyColor()
+            end
+            --
+            -- Colours the icon of an entry (only entries added with an Icon have one).
+            function List:SetIconColor(Value, Color)
+                local Item = List.Values[Value]
+                if not Item or not Item.Icon then return end
+                --
+                Item.Icon.ImageColor3 = Color or Color3.fromRGB(255, 255, 255)
+            end
+            --
             function List:RemoveValue(Value)
+                List.Values[Value] = nil
+                --
                 for _, Object in ListScrolling:GetChildren() do
                     if Object.Name == Value .. "1" then
                         if List.CurrentValueName == Value then
