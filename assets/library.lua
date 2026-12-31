@@ -4940,9 +4940,11 @@ do -- Library
                 })
                 --
                 local IconImage = nil
+                local IconBaseColor = Color3.fromRGB(255, 255, 255)
                 --
                 if Icon then
                     local Color = Icon.Color or Color3.fromRGB(255, 255, 255)
+                    IconBaseColor = Color
                     --
                     IconImage = Library:CreateObject("ImageLabel", {
                         BorderColor3 = Color3.fromRGB(0, 0, 0),
@@ -4965,6 +4967,8 @@ do -- Library
                 ListValue.Frame = InactiveValue
                 ListValue.Label = ValueName_1
                 ListValue.Icon = IconImage -- not FindFirstChild: CreateObject renames objects without a digit in the name
+                ListValue.IconBaseColor = IconBaseColor
+                ListValue.IconColor = nil -- custom colour set through List:SetIconColor
                 List.Values[Value] = ListValue
                 --
                 -- The label text is always rebuilt from Clamped + the current state (selected / hovered),
@@ -4988,14 +4992,21 @@ do -- Library
                 Render()
                 --
                 do -- Functions
-                    -- Applies ListValue.Color to the name. The selected entry keeps the accent colour, and
-                    -- Deactivate calls this again, so the custom colour comes back once it is deselected.
+                    -- Single place that decides the name colour. Priority:
+                    --   1. ListValue.Color (List:SetColor) - overrides everything, selected or not
+                    --   2. accent colour while selected
+                    --   3. the normal text colour
+                    -- A selected entry with a custom colour is still shown bold, so it stays readable as selected.
                     function ListValue:ApplyColor()
-                        if ListValue.Active then return end
-                        --
                         if ListValue.Color then
                             Library.Theme.Objects[ValueName_1] = nil -- stop theme updates from overwriting it
                             ValueName_1.TextColor3 = ListValue.Color
+                        elseif ListValue.Active then
+                            ValueName_1.TextColor3 = Library.Theme.Default.Accent
+                            --
+                            Library:AddTheme(ValueName_1, {
+                                TextColor3 = "Accent",
+                            })
                         else
                             ValueName_1.TextColor3 = Library.Theme.Default.TextColor
                             --
@@ -5011,17 +5022,11 @@ do -- Library
                         --
                         ListValue.Active = State
                         --
-                        if State then
-                            ValueName_1.TextColor3 = Library.Theme.Default.Accent
-                            --
-                            Library:AddTheme(ValueName_1, {
-                                TextColor3 = "Accent",
-                            })
-                        else
+                        if not State then
                             ListValue.Hovering = false
-                            ListValue:ApplyColor() -- custom colour or the normal text colour
                         end
                         --
+                        ListValue:ApplyColor() -- custom colour > accent (selected) > normal text colour
                         Render()
                     end
                     --
@@ -5108,12 +5113,15 @@ do -- Library
                 Item:ApplyColor()
             end
             --
-            -- Colours the icon of an entry (only entries added with an Icon have one).
+            -- Colours the icon of an entry (only entries added with an Icon have one). Nothing else touches
+            -- the icon colour, so it stays whatever is set here, selected or not. Pass nil as the colour to
+            -- go back to the colour the icon was added with.
             function List:SetIconColor(Value, Color)
                 local Item = List.Values[Value]
                 if not Item or not Item.Icon then return end
                 --
-                Item.Icon.ImageColor3 = Color or Color3.fromRGB(255, 255, 255)
+                Item.IconColor = Color
+                Item.Icon.ImageColor3 = Color or Item.IconBaseColor
             end
             --
             -- Sets where an entry sits in the list (lower is higher up); entries with the same order keep insertion order.
