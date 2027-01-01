@@ -4894,6 +4894,7 @@ do -- Library
                     Active = false,
                     Hovering = false,
                     Color = nil, -- custom name colour set through List:SetColor
+                    DefaultIconColor = Icon and (Icon.Color or Color3.fromRGB(255, 255, 255)) or nil,
                 }
                 --
                 local InactiveValue = Library:CreateObject("Frame", {
@@ -4988,14 +4989,18 @@ do -- Library
                 Render()
                 --
                 do -- Functions
-                    -- Applies ListValue.Color to the name. The selected entry keeps the accent colour, and
-                    -- Deactivate calls this again, so the custom colour comes back once it is deselected.
+                    -- Colours the name. A custom colour (List:SetColor) always wins, selected or not; without
+                    -- one the name is the accent colour while selected and the normal text colour otherwise.
                     function ListValue:ApplyColor()
-                        if ListValue.Active then return end
-                        --
                         if ListValue.Color then
                             Library.Theme.Objects[ValueName_1] = nil -- stop theme updates from overwriting it
                             ValueName_1.TextColor3 = ListValue.Color
+                        elseif ListValue.Active then
+                            ValueName_1.TextColor3 = Library.Theme.Default.Accent
+                            --
+                            Library:AddTheme(ValueName_1, {
+                                TextColor3 = "Accent",
+                            })
                         else
                             ValueName_1.TextColor3 = Library.Theme.Default.TextColor
                             --
@@ -5011,17 +5016,11 @@ do -- Library
                         --
                         ListValue.Active = State
                         --
-                        if State then
-                            ValueName_1.TextColor3 = Library.Theme.Default.Accent
-                            --
-                            Library:AddTheme(ValueName_1, {
-                                TextColor3 = "Accent",
-                            })
-                        else
+                        if not State then
                             ListValue.Hovering = false
-                            ListValue:ApplyColor() -- custom colour or the normal text colour
                         end
                         --
+                        ListValue:ApplyColor() -- custom colour, else accent (selected) or normal text colour
                         Render()
                     end
                     --
@@ -5113,7 +5112,7 @@ do -- Library
                 local Item = List.Values[Value]
                 if not Item or not Item.Icon then return end
                 --
-                Item.Icon.ImageColor3 = Color or Color3.fromRGB(255, 255, 255)
+                Item.Icon.ImageColor3 = Color or Item.DefaultIconColor
             end
             --
             -- Sets where an entry sits in the list (lower is higher up); entries with the same order keep insertion order.
