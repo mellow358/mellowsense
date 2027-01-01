@@ -4894,7 +4894,6 @@ do -- Library
                     Active = false,
                     Hovering = false,
                     Color = nil, -- custom name colour set through List:SetColor
-                    DefaultIconColor = Icon and (Icon.Color or Color3.fromRGB(255, 255, 255)) or nil,
                 }
                 --
                 local InactiveValue = Library:CreateObject("Frame", {
@@ -4979,15 +4978,7 @@ do -- Library
                     ValueName_1.Text = Bold and ("<b>" .. Clamped .. "</b>") or Clamped
                 end
                 --
-                -- A width of 0 or less means the layout has not run yet: ClampString would then trim the
-                -- name to nothing one frame per character, which blocks the caller of AddValue.
-                local function Reclamp()
-                    local Width = ValueName_1.AbsoluteSize.X - 25
-                    --
-                    Clamped = Width > 0 and Library:ClampString(Value, Width) or Value
-                end
-                --
-                Reclamp()
+                Clamped = Library:ClampString(Value, ValueName_1.AbsoluteSize.X - 25)
                 --
                 local UIPadding_13 = Library:CreateObject("UIPadding", {
                     PaddingLeft = UDim.new(0, (Icon and 25 or 10)),
@@ -4997,18 +4988,14 @@ do -- Library
                 Render()
                 --
                 do -- Functions
-                    -- Colours the name. A custom colour (List:SetColor) always wins, selected or not; without
-                    -- one the name is the accent colour while selected and the normal text colour otherwise.
+                    -- Applies ListValue.Color to the name. The selected entry keeps the accent colour, and
+                    -- Deactivate calls this again, so the custom colour comes back once it is deselected.
                     function ListValue:ApplyColor()
+                        if ListValue.Active then return end
+                        --
                         if ListValue.Color then
                             Library.Theme.Objects[ValueName_1] = nil -- stop theme updates from overwriting it
                             ValueName_1.TextColor3 = ListValue.Color
-                        elseif ListValue.Active then
-                            ValueName_1.TextColor3 = Library.Theme.Default.Accent
-                            --
-                            Library:AddTheme(ValueName_1, {
-                                TextColor3 = "Accent",
-                            })
                         else
                             ValueName_1.TextColor3 = Library.Theme.Default.TextColor
                             --
@@ -5024,11 +5011,17 @@ do -- Library
                         --
                         ListValue.Active = State
                         --
-                        if not State then
+                        if State then
+                            ValueName_1.TextColor3 = Library.Theme.Default.Accent
+                            --
+                            Library:AddTheme(ValueName_1, {
+                                TextColor3 = "Accent",
+                            })
+                        else
                             ListValue.Hovering = false
+                            ListValue:ApplyColor() -- custom colour or the normal text colour
                         end
                         --
-                        ListValue:ApplyColor() -- custom colour, else accent (selected) or normal text colour
                         Render()
                     end
                     --
@@ -5066,7 +5059,7 @@ do -- Library
                 --
                 do -- Connections
                     Library:Connection(PreviewList:GetPropertyChangedSignal("AbsoluteSize"), function()
-                        Reclamp()
+                        Clamped = Library:ClampString(Value, ValueName_1.AbsoluteSize.X - 25)
                         Render()
                     end)
                     --
@@ -5120,7 +5113,7 @@ do -- Library
                 local Item = List.Values[Value]
                 if not Item or not Item.Icon then return end
                 --
-                Item.Icon.ImageColor3 = Color or Item.DefaultIconColor
+                Item.Icon.ImageColor3 = Color or Color3.fromRGB(255, 255, 255)
             end
             --
             -- Sets where an entry sits in the list (lower is higher up); entries with the same order keep insertion order.
@@ -6181,7 +6174,6 @@ do -- Library
                     ParentOptions = {},
                     Icon = nil,
                     Parent = nil,
-                    Hidden = false,
                 }, Options or {})
                 --
                 local Section = {
@@ -6215,7 +6207,7 @@ do -- Library
                             LayoutGap = Child.Padding.Offset
                         elseif Child:IsA("UIPadding") then
                             VerticalPadding = Child.PaddingTop.Offset + Child.PaddingBottom.Offset
-                        elseif Child:IsA("Frame") and Child.Visible then -- hidden sections take no space
+                        elseif Child:IsA("Frame") then
                             local IsSmartSection = Child:GetAttribute("SmartFillSection")
                             if IsSmartSection == nil and Child.Name == "DropdownSection1" and Child.Visible then
                                 -- ImageDropdown header: not a Section, but it takes real space
@@ -6734,22 +6726,6 @@ do -- Library
                     end)
                 end
                 --
-                Section.Visible = true
-                --
-                -- shows or hides the whole section; Fill sections of its column resize around it
-                function Section:SetVisible(State)
-                    State = State and true or false
-                    --
-                    Section.Visible = State
-                    SectionOutline.Visible = State
-                    --
-                    task.defer(UpdateSmartFillSizes, SectionOutline.Parent)
-                end
-                --
-                if Options.Hidden then
-                    Section:SetVisible(false)
-                end
-                --
                 return setmetatable(Section, Library.Sections)
             end
             --
@@ -7128,29 +7104,6 @@ do -- Library
                 local Rows = {}
                 local Syncing = 0
                 local ActualToggleButton
-                local Bindings = {}
-                --
-                -- publishes the selection on the flag object and shows or hides everything bound with :Bind
-                local function Refresh()
-                    local Item = ImageDropdown.CurrentItem
-                    --
-                    ImageDropdown.Name = Item and Item.Name or nil
-                    ImageDropdown.CurrentValue = Item ~= nil and Item.CurrentValue or false
-                    --
-                    for _, Binding in Bindings do
-                        local Show = Item ~= nil and Binding.Names[Item.Name] == true and (not Binding.RequireEnabled or Item.CurrentValue == true)
-                        --
-                        if Binding.Shown ~= Show then
-                            Binding.Shown = Show
-                            --
-                            local Success, Message = pcall(Binding.Target.SetVisible, Binding.Target, Show)
-                            --
-                            if not Success then
-                                warn(Message)
-                            end
-                        end
-                    end
-                end
                 --
                 -- sets a toggle's look without running its callback
                 local function SyncToggle(Toggle, State)
@@ -7170,7 +7123,6 @@ do -- Library
                     local Item = ImageDropdown.CurrentItem
                     --
                     SyncToggle(ActualToggleButton, Item ~= nil and Item.CurrentValue or false)
-                    Refresh()
                 end
                 --
                 local function Emit(Option)
@@ -7493,8 +7445,8 @@ do -- Library
                                 DropdownOption.Active = true
                                 ImageDropdown.CurrentItem = DropdownOption
                                 --
+                                IconButton.ImageColor3 = Color3.fromRGB(210, 210, 210)
                                 Icon.Image = Value.Icon
-                                DropdownOption:ApplyIconColor()
                                 ActualToggleButton:SetName(Index)
                             end
                             --
@@ -7508,26 +7460,8 @@ do -- Library
                                 ImageDropdown.CurrentItem = nil
                                 --
                                 ButtonMain.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
-                                DropdownOption:ApplyIconColor()
+                                IconButton.ImageColor3 = Color3.fromRGB(124, 124, 124)
                             end
-                        end
-                        --
-                        -- A custom icon colour (SetIconColor) is used for the row icon and, while the row is
-                        -- selected, for the header icon, whatever the hover or selected state.
-                        function DropdownOption:ApplyIconColor()
-                            local Normal = DropdownOption.Active and Color3.fromRGB(210, 210, 210) or Color3.fromRGB(124, 124, 124)
-                            --
-                            IconButton.ImageColor3 = DropdownOption.IconColor or Normal
-                            --
-                            if DropdownOption.Active then
-                                Icon.ImageColor3 = DropdownOption.IconColor or Color3.fromRGB(210, 210, 210)
-                            end
-                        end
-                        --
-                        -- nil goes back to the default colours
-                        function DropdownOption:SetIconColor(Color)
-                            DropdownOption.IconColor = Color
-                            DropdownOption:ApplyIconColor()
                         end
                         --
                         function DropdownOption:SetValue(State)
@@ -7542,7 +7476,7 @@ do -- Library
                     do -- Connections
                         Library:Connection(ButtonMain.MouseEnter, function()
                             ButtonMain.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
-                            IconButton.ImageColor3 = DropdownOption.IconColor or Color3.fromRGB(210, 210, 210)
+                            IconButton.ImageColor3 = Color3.fromRGB(210, 210, 210)
                         end)
                         --
                         Library:Connection(ButtonMain.MouseLeave, function()
@@ -7550,7 +7484,7 @@ do -- Library
                             --
                             if DropdownOption.Active then return end
                             --
-                            IconButton.ImageColor3 = DropdownOption.IconColor or Color3.fromRGB(124, 124, 124)
+                            IconButton.ImageColor3 = Color3.fromRGB(124, 124, 124)
                         end)
                         --
                         -- icon area: only selects the row, the toggle area enables it
@@ -7658,7 +7592,7 @@ do -- Library
                     end
                     --
                     -- accepts an option name, or {Name = ..., Value = ...} (what Get returns, used by configs)
-                    function ImageDropdown:Set(Data, Silent)
+                    function ImageDropdown:Set(Data)
                         local Name, State = Data, true
                         --
                         if typeof(Data) == "table" then
@@ -7668,46 +7602,8 @@ do -- Library
                         local Row = typeof(Name) == "string" and Rows[Name] or nil
                         --
                         if Row then
-                            ImageDropdown:SetEnabled(Row, State, Silent == true)
+                            ImageDropdown:SetEnabled(Row, State)
                         end
-                    end
-                    --
-                    -- Overrides the icon colour of one option (row icon, and header icon while it is selected).
-                    -- Pass nil as the colour to go back to the default colours.
-                    function ImageDropdown:SetIconColor(Name, Color)
-                        local Row = typeof(Name) == "string" and Rows[Name] or nil
-                        --
-                        if Row then
-                            Row:SetIconColor(Color)
-                        end
-                    end
-                    --
-                    -- Shows Target (a Section or any element with :SetVisible) while the selected option is
-                    -- one of Names (a string or an array of strings); hides it otherwise. By default the option
-                    -- only has to be selected; RequireEnabled = true also needs its toggle on.
-                    function ImageDropdown:Bind(Target, Names, RequireEnabled)
-                        assert(typeof(Target) == "table" and typeof(Target.SetVisible) == "function", "ImageDropdown:Bind needs a Section or element that has :SetVisible")
-                        --
-                        local NameSet = {}
-                        --
-                        for _, Name in (typeof(Names) == "table" and Names or {Names}) do
-                            assert(Rows[Name] ~= nil, "ImageDropdown:Bind: unknown option " .. tostring(Name))
-                            NameSet[Name] = true
-                        end
-                        --
-                        local Binding = {Target = Target, Names = NameSet, RequireEnabled = RequireEnabled == true, Shown = nil}
-                        Bindings[#Bindings + 1] = Binding
-                        Refresh()
-                        --
-                        return {
-                            Unbind = function()
-                                local Index = table.find(Bindings, Binding)
-                                --
-                                if Index then
-                                    table.remove(Bindings, Index)
-                                end
-                            end,
-                        }
                     end
                 end
                 --
@@ -7762,8 +7658,6 @@ do -- Library
                         ImageDropdown:Toggle()
                     end)
                 end
-                --
-                return ImageDropdown
             end
             --
             function Sections:Dropdown(Options)
