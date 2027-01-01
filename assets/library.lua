@@ -4979,7 +4979,15 @@ do -- Library
                     ValueName_1.Text = Bold and ("<b>" .. Clamped .. "</b>") or Clamped
                 end
                 --
-                Clamped = Library:ClampString(Value, ValueName_1.AbsoluteSize.X - 25)
+                -- A width of 0 or less means the layout has not run yet: ClampString would then trim the
+                -- name to nothing one frame per character, which blocks the caller of AddValue.
+                local function Reclamp()
+                    local Width = ValueName_1.AbsoluteSize.X - 25
+                    --
+                    Clamped = Width > 0 and Library:ClampString(Value, Width) or Value
+                end
+                --
+                Reclamp()
                 --
                 local UIPadding_13 = Library:CreateObject("UIPadding", {
                     PaddingLeft = UDim.new(0, (Icon and 25 or 10)),
@@ -5058,7 +5066,7 @@ do -- Library
                 --
                 do -- Connections
                     Library:Connection(PreviewList:GetPropertyChangedSignal("AbsoluteSize"), function()
-                        Clamped = Library:ClampString(Value, ValueName_1.AbsoluteSize.X - 25)
+                        Reclamp()
                         Render()
                     end)
                     --
@@ -7485,8 +7493,8 @@ do -- Library
                                 DropdownOption.Active = true
                                 ImageDropdown.CurrentItem = DropdownOption
                                 --
-                                IconButton.ImageColor3 = Color3.fromRGB(210, 210, 210)
                                 Icon.Image = Value.Icon
+                                DropdownOption:ApplyIconColor()
                                 ActualToggleButton:SetName(Index)
                             end
                             --
@@ -7500,8 +7508,26 @@ do -- Library
                                 ImageDropdown.CurrentItem = nil
                                 --
                                 ButtonMain.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
-                                IconButton.ImageColor3 = Color3.fromRGB(124, 124, 124)
+                                DropdownOption:ApplyIconColor()
                             end
+                        end
+                        --
+                        -- A custom icon colour (SetIconColor) is used for the row icon and, while the row is
+                        -- selected, for the header icon, whatever the hover or selected state.
+                        function DropdownOption:ApplyIconColor()
+                            local Normal = DropdownOption.Active and Color3.fromRGB(210, 210, 210) or Color3.fromRGB(124, 124, 124)
+                            --
+                            IconButton.ImageColor3 = DropdownOption.IconColor or Normal
+                            --
+                            if DropdownOption.Active then
+                                Icon.ImageColor3 = DropdownOption.IconColor or Color3.fromRGB(210, 210, 210)
+                            end
+                        end
+                        --
+                        -- nil goes back to the default colours
+                        function DropdownOption:SetIconColor(Color)
+                            DropdownOption.IconColor = Color
+                            DropdownOption:ApplyIconColor()
                         end
                         --
                         function DropdownOption:SetValue(State)
@@ -7516,7 +7542,7 @@ do -- Library
                     do -- Connections
                         Library:Connection(ButtonMain.MouseEnter, function()
                             ButtonMain.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
-                            IconButton.ImageColor3 = Color3.fromRGB(210, 210, 210)
+                            IconButton.ImageColor3 = DropdownOption.IconColor or Color3.fromRGB(210, 210, 210)
                         end)
                         --
                         Library:Connection(ButtonMain.MouseLeave, function()
@@ -7524,7 +7550,7 @@ do -- Library
                             --
                             if DropdownOption.Active then return end
                             --
-                            IconButton.ImageColor3 = Color3.fromRGB(124, 124, 124)
+                            IconButton.ImageColor3 = DropdownOption.IconColor or Color3.fromRGB(124, 124, 124)
                         end)
                         --
                         -- icon area: only selects the row, the toggle area enables it
@@ -7643,6 +7669,16 @@ do -- Library
                         --
                         if Row then
                             ImageDropdown:SetEnabled(Row, State, Silent == true)
+                        end
+                    end
+                    --
+                    -- Overrides the icon colour of one option (row icon, and header icon while it is selected).
+                    -- Pass nil as the colour to go back to the default colours.
+                    function ImageDropdown:SetIconColor(Name, Color)
+                        local Row = typeof(Name) == "string" and Rows[Name] or nil
+                        --
+                        if Row then
+                            Row:SetIconColor(Color)
                         end
                     end
                     --
