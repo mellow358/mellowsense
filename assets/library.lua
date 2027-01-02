@@ -4622,6 +4622,7 @@ do -- Library
     function Library:List(Options)
         Options = Library:Validate({
             Size = 100,
+            Fill = false,
             Hidden = false,
             Default = {},
             RequiresOne = true,
@@ -4638,6 +4639,13 @@ do -- Library
         -- RequiresOne: the last remaining pick can not be deselected (falls back to true).
         local RequiresOne = Options.RequiresOne ~= false
         local Multi = Max > 1
+        -- Fill: the list stretches over the height its Section has left (same idea as Section
+        -- Fill; several Fill lists in one Section share the space equally). Falls back to the
+        -- fixed Size (false) when it is not true, when the list is not inside a Fill Section,
+        -- or while the Section can not be measured yet. Size also stays the minimum height.
+        local Fill = Options.Fill == true
+        local Hidden = false -- mirrors SetVisible so a hidden list is never resized
+        local FillHeight = nil
         --
         local List = {
             CurrentValue = nil, -- ListValue of the most recent pick
@@ -4645,6 +4653,7 @@ do -- Library
             Value = Multi and {} or nil, -- Max = 1: string or nil, Max > 1: array of strings
             Max = Max,
             RequiresOne = RequiresOne,
+            Fill = Fill,
             Values = {}, -- [Value] = ListValue, filled by AddValue (used by SetColor / SetIconColor)
         }
         --
@@ -4750,6 +4759,68 @@ do -- Library
                 end
             end
         end})
+        --
+        PreviewList:SetAttribute("SmartFillList", Fill)
+        --
+        local function InFillSection()
+            local Ancestor = PreviewList.Parent
+            --
+            while Ancestor do
+                local IsSmartSection = Ancestor:GetAttribute("SmartFillSection")
+                if IsSmartSection ~= nil then
+                    return IsSmartSection == true
+                end
+                Ancestor = Ancestor.Parent
+            end
+            --
+            return false
+        end
+        --
+        local function ResolveHeight()
+            local Container = PreviewList.Parent
+            if not Fill or not Container or not Container:IsA("GuiObject") or not InFillSection() then
+                return Options.Size
+            end
+            --
+            local Available = Container:IsA("ScrollingFrame") and Container.AbsoluteWindowSize.Y or Container.AbsoluteSize.Y
+            if Available <= 0 then
+                return Options.Size
+            end
+            --
+            local Gap, Padding, Used, Count, FillCount = 0, 0, 0, 0, 0
+            --
+            for _, Child in Container:GetChildren() do
+                if Child:IsA("UIListLayout") then
+                    Gap = Child.Padding.Offset
+                elseif Child:IsA("UIPadding") then
+                    Padding = Child.PaddingTop.Offset + Child.PaddingBottom.Offset
+                elseif Child:IsA("GuiObject") and Child.Visible then
+                    Count += 1
+                    if Child == PreviewList or Child:GetAttribute("SmartFillList") == true then
+                        FillCount += 1
+                    else
+                        Used += Child.AbsoluteSize.Y
+                    end
+                end
+            end
+            --
+            if FillCount == 0 then
+                return Options.Size
+            end
+            --
+            local Remaining = Available - Padding - math.max(0, Count - 1) * Gap - Used
+            return math.max(Options.Size, math.floor(Remaining / FillCount))
+        end
+        --
+        local function UpdateFill()
+            if not Fill or Hidden then return end
+            --
+            local Height = ResolveHeight()
+            if Height == FillHeight then return end
+            --
+            FillHeight = Height
+            PreviewList.Size = UDim2.new(1, 0, 0, Height)
+        end
         --
         do -- Functions
             local Selected = {}
@@ -4873,6 +4944,17 @@ do -- Library
             function List:SetVisible(Bool)
                 local OldValues = Library.Objects[PreviewList]
                 --
+                Hidden = not Bool
+                PreviewList:SetAttribute("SmartFillList", Fill and Bool)
+                --
+                local TargetHeight = Options.Size
+                if Bool then
+                    TargetHeight = ResolveHeight()
+                    FillHeight = Fill and TargetHeight or nil
+                else
+                    FillHeight = nil
+                end
+                --
                 TextBox.Object.Visible = Bool
                 --
                 if Bool then
@@ -4880,7 +4962,7 @@ do -- Library
                 end
                 --
                 Library:Fade(Bool, Library:GetObjectsTable(PreviewList, false), PreviewList, 0.075, false)
-                Library:TweenObject(PreviewList, TweenInfo.new(Library.UI.TweenSpeed, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out), {Size = Bool and UDim2.new(1, 0, 0, Options.Size) or UDim2.new(1, 0, 0, -10)}, function()
+                Library:TweenObject(PreviewList, TweenInfo.new(Library.UI.TweenSpeed, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out), {Size = Bool and UDim2.new(1, 0, 0, TargetHeight) or UDim2.new(1, 0, 0, -10)}, function()
                     if not Bool then
                         Library.Objects[PreviewList] = {PreviewList, OldValues[2], false}
                     end
@@ -5185,6 +5267,26 @@ do -- Library
         List:UpdateSection()
         --
         do -- Connections
+            if Fill and PreviewList.Parent then
+                local Container = PreviewList.Parent
+                --
+                task.defer(UpdateFill)
+                Library:Connection(Container:GetPropertyChangedSignal("AbsoluteSize"), function()
+                    UpdateFill()
+                end)
+                Library:Connection(Container.ChildAdded, function()
+                    task.defer(UpdateFill)
+                end)
+                Library:Connection(Container.ChildRemoved, function()
+                    task.defer(UpdateFill)
+                end)
+                if Container:IsA("ScrollingFrame") then
+                    Library:Connection(Container:GetPropertyChangedSignal("AbsoluteCanvasSize"), function()
+                        UpdateFill()
+                    end)
+                end
+            end
+            --
             Library:Connection(ListScrolling.ChildAdded, function()
                 List:UpdateSection()
             end)
@@ -7864,6 +7966,7 @@ do -- Library
             function Sections:List(Options)
                 Options = Library:Validate({
                     Size = 100,
+                    Fill = false,
                     Hidden = false,
                     Default = {},
                     RequiresOne = true,
@@ -7874,6 +7977,7 @@ do -- Library
                 --
                 local TextBox = Library:List({
                     Size = Options.Size,
+                    Fill = Options.Fill,
                     Hidden = Options.Hidden,
                     Default = Options.Default,
                     RequiresOne = Options.RequiresOne,
